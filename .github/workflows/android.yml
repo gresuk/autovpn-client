@@ -30,7 +30,7 @@ jobs:
             "https://github.com/XTLS/libXray/releases/download/${LIBXRAY_VERSION}/libxray-android.zip" \
             --output /tmp/libxray-android.zip
           unzip -l /tmp/libxray-android.zip
-          unzip -j /tmp/libxray-android.zip 'libXray.aar' -d app/libs
+          unzip -j /tmp/libxray-android.zip 'libxray-android/libXray.aar' -d app/libs
           test -s app/libs/libXray.aar
 
       - uses: gradle/actions/setup-gradle@v4
