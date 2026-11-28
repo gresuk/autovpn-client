@@ -7,7 +7,7 @@ import org.junit.Test
 class VlessXrayConfigBuilderTest {
     @Test fun generatesVisionRealityOutbound() {
         val parsed = VlessUriParser.parse(
-            "vless://850c221e-0a75-4cf1-8b69-129fdc5ba003@edge.example.net:443" +
+            "vless://11111111-1111-4111-8111-111111111111@edge.example.net:443" +
                 "?encryption=none&flow=xtls-rprx-vision&security=reality&pbk=key&sid=abcd&sni=example.org&fp=chrome&type=tcp"
         ) as ProfileParseResult.Success
 
