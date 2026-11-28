@@ -3,14 +3,12 @@ package com.gresuk.autovpnclient.profile
 import org.json.JSONArray
 import org.json.JSONObject
 
-/**
- * Builds a minimal Xray outbound config from a validated VLESS profile.
- * This is config generation only; it does not create a TUN or start Xray.
- */
+/** Builds an Xray configuration for a VLESS REALITY profile and an Android-owned TUN fd. */
 object VlessXrayConfigBuilder {
-    fun build(profile: VlessRealityProfile): String {
-        require(profile.security == "reality") { "Поки генератор налаштований на REALITY" }
-        require(profile.network == "tcp") { "Для першого етапу підтримується лише TCP" }
+    fun build(profile: VlessRealityProfile, tunFd: Int): String {
+        require(profile.security == "reality") { "Поки підтримується лише REALITY" }
+        require(profile.network == "tcp") { "На першому етапі підтримується лише TCP" }
+        require(tunFd >= 0) { "Некоректний TUN file descriptor" }
 
         val user = JSONObject()
             .put("id", profile.id)
@@ -35,23 +33,35 @@ object VlessXrayConfigBuilder {
             .put("security", "reality")
             .put("realitySettings", reality)
 
-        val outbound = JSONObject()
+        val proxy = JSONObject()
             .put("tag", "proxy")
             .put("protocol", "vless")
             .put("settings", JSONObject().put("vnext", JSONArray().put(vnext)))
             .put("streamSettings", stream)
 
-        val direct = JSONObject()
-            .put("tag", "direct")
-            .put("protocol", "freedom")
-        val block = JSONObject()
-            .put("tag", "block")
-            .put("protocol", "blackhole")
+        val tun = JSONObject()
+            .put("tag", "tun-in")
+            .put("protocol", "tun")
+            .put("settings", JSONObject()
+                .put("name", "autovpn")
+                .put("MTU", 1500)
+                .put("stack", "system")
+                .put("address", JSONArray().put("10.66.0.1/30"))
+                .put("routeAddress", JSONArray().put("0.0.0.0/0")))
+
+        val direct = JSONObject().put("tag", "direct").put("protocol", "freedom")
+        val block = JSONObject().put("tag", "block").put("protocol", "blackhole")
 
         return JSONObject()
             .put("log", JSONObject().put("loglevel", "warning"))
-            .put("outbounds", JSONArray().put(outbound).put(direct).put(block))
-            .put("routing", JSONObject().put("domainStrategy", "AsIs"))
+            .put("env", JSONObject().put("xray", JSONObject().put("tun", JSONObject().put("fd", tunFd))))
+            .put("inbounds", JSONArray().put(tun))
+            .put("outbounds", JSONArray().put(proxy).put(direct).put(block))
+            .put("routing", JSONObject().put("domainStrategy", "AsIs")
+                .put("rules", JSONArray().put(JSONObject()
+                    .put("type", "field")
+                    .put("inboundTag", JSONArray().put("tun-in"))
+                    .put("outboundTag", "proxy"))))
             .toString(2)
     }
 }
