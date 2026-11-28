@@ -11,24 +11,25 @@ import android.net.NetworkCapabilities
 import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
-import android.os.Handler
-import android.os.Looper
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import com.gresuk.autovpnclient.profile.ProfileParseResult
 import com.gresuk.autovpnclient.profile.ProfileStore
 import com.gresuk.autovpnclient.profile.VlessUriParser
 import com.gresuk.autovpnclient.profile.VlessXrayConfigBuilder
+import java.net.HttpURLConnection
+import java.net.URL
+import java.util.concurrent.Executors
 
 class AutoVpnService : VpnService() {
-    private var tunnelFd: Int? = null
-    private var bridge: LibXrayBridge? = null
-    private val handler = Handler(Looper.getMainLooper())
+    @Volatile private var tunnelFd: Int? = null
+    @Volatile private var bridge: LibXrayBridge? = null
+    private val worker = Executors.newSingleThreadExecutor()
     private var connectivityManager: ConnectivityManager? = null
     private var networkCallback: ConnectivityManager.NetworkCallback? = null
-    private var hasSeenInitialNetwork = false
-    private var networkWasLost = false
-    private var reconnectScheduled = false
+    @Volatile private var hasSeenInitialNetwork = false
+    @Volatile private var networkWasLost = false
+    @Volatile private var reconnectScheduled = false
 
     override fun onCreate() {
         super.onCreate()
@@ -39,34 +40,45 @@ class AutoVpnService : VpnService() {
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
         startForeground(NOTIFICATION_ID, notification("Підготовка VPN…"))
         when (intent?.action) {
-            ACTION_STOP -> stopTunnel()
-            ACTION_RESTART -> {
+            ACTION_STOP -> worker.execute { stopTunnel() }
+            ACTION_RESTART -> worker.execute {
                 closeTunnel()
                 startTunnel()
             }
-            else -> if (tunnelFd == null) startTunnel()
+            else -> if (tunnelFd == null) worker.execute { startTunnel() }
         }
         return START_STICKY
     }
 
     private fun startTunnel() {
+        if (tunnelFd != null) return
+        setStatus("CHECK_NETWORK", "Перевіряю доступ до інтернету…")
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        val active = manager.activeNetwork
+        val caps = active?.let { manager.getNetworkCapabilities(it) }
+        if (caps == null || !caps.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) {
+            fail("Немає активного інтернет-з'єднання. Перевір Wi-Fi або мобільну мережу.")
+            return
+        }
+
+        setStatus("LOAD_PROFILE", "Читаю збережений VLESS-профіль…")
         val raw = ProfileStore.load(this)
         if (raw.isNullOrBlank()) {
-            updateNotification("Немає збереженого профілю")
-            stopSelf()
+            fail("Немає збереженого профілю. Імпортуй VLESS-посилання.")
             return
         }
         val profile = when (val result = VlessUriParser.parse(raw)) {
             is ProfileParseResult.Success -> result.profile
             is ProfileParseResult.Error -> {
-                updateNotification("Помилка профілю: ${result.reason}")
-                stopSelf()
+                fail("Помилка профілю: ${result.reason}")
                 return
             }
         }
 
+        var descriptor: ParcelFileDescriptor? = null
         try {
-            val descriptor: ParcelFileDescriptor = Builder()
+            setStatus("CREATE_TUN", "Створюю Android VPN-інтерфейс…")
+            descriptor = Builder()
                 .setSession("AutoVPN")
                 .setMtu(1500)
                 .addAddress("10.66.0.1", 30)
@@ -75,19 +87,69 @@ class AutoVpnService : VpnService() {
                 .addRoute("::", 0)
                 .addDnsServer("1.1.1.1")
                 .addDnsServer("2606:4700:4700::1111")
-                .establish() ?: error("Android не створив VPN-інтерфейс")
-
+                .establish() ?: error("Android відмовив у створенні VPN-інтерфейсу. Перевір дозвіл VPN.")
             val fd = descriptor.detachFd()
             tunnelFd = fd
+
+            setStatus("INIT_XRAY", "Завантажую libXray та налаштовую захист сокетів…")
             val runtime = LibXrayBridge(this)
             bridge = runtime
             runtime.registerSocketProtection()
-            runtime.run(VlessXrayConfigBuilder.build(profile, fd))
-            updateNotification("VPN запущено: ${profile.name}")
+            val config = VlessXrayConfigBuilder.build(profile, fd)
+
+            setStatus("VALIDATE_CONFIG", "Перевіряю конфігурацію Xray…")
+            runtime.validate(config)
+
+            setStatus("START_XRAY", "Конфігурація правильна. Запускаю Xray Core…")
+            runtime.run(config)
+
+            setStatus("WAIT_XRAY", "Xray отримав команду запуску. Перевіряю стан ядра…")
+            var running = false
+            repeat(10) {
+                if (runtime.isRunning()) {
+                    running = true
+                    return@repeat
+                }
+                Thread.sleep(500)
+            }
+            if (!running) {
+                fail("Xray не підтвердив запуск. Перевірка конфігурації пройшла, але ядро не працює.")
+                return
+            }
+
+            setStatus("CHECK_TRAFFIC", "Xray працює. Перевіряю реальний HTTPS-трафік через тунель…")
+            val version = runCatching { runtime.version() }.getOrNull()
+            val trafficResult = checkTunnelTraffic()
+            if (trafficResult == null) {
+                setStatus("CONNECTED", "Підключено • ${profile.name}" + (version?.let { " • Xray $it" } ?: ""))
+            } else {
+                setStatus("TRAFFIC_ERROR", "Xray запущено, але трафік не проходить: $trafficResult")
+            }
         } catch (error: Throwable) {
+            runCatching { descriptor?.close() }
+            if (tunnelFd == null) descriptor?.let { runCatching { it.close() } }
             closeTunnel()
-            updateNotification("Помилка запуску: ${error.message ?: "невідома"}")
-            stopSelf()
+            fail(error.message ?: error.javaClass.simpleName)
+        }
+    }
+
+    /** Returns null only when an HTTPS request completed through the active VPN route. */
+    private fun checkTunnelTraffic(): String? {
+        var connection: HttpURLConnection? = null
+        return try {
+            connection = (URL(TRAFFIC_TEST_URL).openConnection() as HttpURLConnection).apply {
+                connectTimeout = 8_000
+                readTimeout = 8_000
+                requestMethod = "GET"
+                instanceFollowRedirects = false
+                useCaches = false
+            }
+            val code = connection.responseCode
+            if (code == 204 || code in 200..299) null else "сервер перевірки повернув HTTP $code"
+        } catch (error: Throwable) {
+            error.message ?: "HTTPS-запит завершився помилкою"
+        } finally {
+            connection?.disconnect()
         }
     }
 
@@ -106,47 +168,60 @@ class AutoVpnService : VpnService() {
                 }
                 if (networkWasLost && tunnelFd != null && !reconnectScheduled) {
                     reconnectScheduled = true
-                    updateNotification("Мережа відновилась — перепідключення…")
-                    handler.postDelayed({
+                    setStatus("RECONNECTING", "Мережа відновилась — перепідключаю VPN…")
+                    worker.execute {
                         reconnectScheduled = false
                         if (networkWasLost && tunnelFd != null) {
                             networkWasLost = false
                             closeTunnel()
                             startTunnel()
                         }
-                    }, RECONNECT_DELAY_MS)
+                    }
                 }
             }
 
             override fun onLost(network: Network) {
                 if (tunnelFd != null) {
                     networkWasLost = true
-                    updateNotification("Немає мережі — очікую відновлення")
+                    setStatus("NETWORK_LOST", "Втрачено мережу. Очікую відновлення Wi-Fi або мобільного інтернету…")
                 }
             }
         }
         networkCallback = callback
         runCatching { manager.registerNetworkCallback(request, callback) }
-            .onFailure { updateNotification("Не вдалося відстежувати мережу: ${it.message}") }
+            .onFailure { setStatus("MONITOR_WARNING", "Не вдалося відстежувати мережу: ${it.message}") }
     }
 
     private fun stopTunnel() {
+        setStatus("STOPPING", "Зупиняю VPN…")
         closeTunnel()
+        setStatus("IDLE", "VPN вимкнено")
         stopForeground(STOP_FOREGROUND_REMOVE)
         stopSelf()
     }
 
     private fun closeTunnel() {
-        handler.removeCallbacksAndMessages(null)
-        reconnectScheduled = false
         runCatching { bridge?.stop() }
         bridge = null
-        tunnelFd?.let { runCatching { ParcelFileDescriptor.adoptFd(it).close() } }
+        tunnelFd?.let { fd -> runCatching { ParcelFileDescriptor.adoptFd(fd).close() } }
         tunnelFd = null
     }
 
+    private fun fail(message: String) {
+        setStatus("ERROR", message)
+        updateNotification("Помилка: $message")
+        closeTunnel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun setStatus(stage: String, detail: String) {
+        VpnStatusStore.update(this, stage, detail)
+        updateNotification(detail)
+    }
+
     override fun onRevoke() {
-        stopTunnel()
+        worker.execute { stopTunnel() }
         super.onRevoke()
     }
 
@@ -157,6 +232,7 @@ class AutoVpnService : VpnService() {
         }
         networkCallback = null
         connectivityManager = null
+        worker.shutdown()
         super.onDestroy()
     }
 
@@ -186,6 +262,6 @@ class AutoVpnService : VpnService() {
         const val ACTION_STOP = "com.gresuk.autovpnclient.STOP"
         private const val CHANNEL_ID = "autovpn_tunnel"
         private const val NOTIFICATION_ID = 4201
-        private const val RECONNECT_DELAY_MS = 1_500L
+        private const val TRAFFIC_TEST_URL = "https://www.gstatic.com/generate_204"
     }
 }
