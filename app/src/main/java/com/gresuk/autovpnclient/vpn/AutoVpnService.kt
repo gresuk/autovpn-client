@@ -3,9 +3,16 @@ package com.gresuk.autovpnclient.vpn
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
+import android.content.Context
 import android.content.Intent
+import android.net.ConnectivityManager
+import android.net.Network
+import android.net.NetworkCapabilities
+import android.net.NetworkRequest
 import android.net.VpnService
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
 import com.gresuk.autovpnclient.profile.ProfileParseResult
@@ -16,10 +23,17 @@ import com.gresuk.autovpnclient.profile.VlessXrayConfigBuilder
 class AutoVpnService : VpnService() {
     private var tunnelFd: Int? = null
     private var bridge: LibXrayBridge? = null
+    private val handler = Handler(Looper.getMainLooper())
+    private var connectivityManager: ConnectivityManager? = null
+    private var networkCallback: ConnectivityManager.NetworkCallback? = null
+    private var hasSeenInitialNetwork = false
+    private var networkWasLost = false
+    private var reconnectScheduled = false
 
     override fun onCreate() {
         super.onCreate()
         createNotificationChannel()
+        registerNetworkMonitoring()
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -32,7 +46,7 @@ class AutoVpnService : VpnService() {
             }
             else -> if (tunnelFd == null) startTunnel()
         }
-        return START_NOT_STICKY
+        return START_STICKY
     }
 
     private fun startTunnel() {
@@ -68,17 +82,52 @@ class AutoVpnService : VpnService() {
             val runtime = LibXrayBridge(this)
             bridge = runtime
             runtime.registerSocketProtection()
-            val config = VlessXrayConfigBuilder.build(profile, fd)
-            runtime.run(config)
+            runtime.run(VlessXrayConfigBuilder.build(profile, fd))
             updateNotification("VPN запущено: ${profile.name}")
         } catch (error: Throwable) {
-            bridge?.stop()
-            bridge = null
-            tunnelFd?.let { runCatching { ParcelFileDescriptor.adoptFd(it).close() } }
-            tunnelFd = null
+            closeTunnel()
             updateNotification("Помилка запуску: ${error.message ?: "невідома"}")
             stopSelf()
         }
+    }
+
+    private fun registerNetworkMonitoring() {
+        val manager = getSystemService(Context.CONNECTIVITY_SERVICE) as ConnectivityManager
+        connectivityManager = manager
+        val request = NetworkRequest.Builder()
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)
+            .addCapability(NetworkCapabilities.NET_CAPABILITY_NOT_VPN)
+            .build()
+        val callback = object : ConnectivityManager.NetworkCallback() {
+            override fun onAvailable(network: Network) {
+                if (!hasSeenInitialNetwork) {
+                    hasSeenInitialNetwork = true
+                    return
+                }
+                if (networkWasLost && tunnelFd != null && !reconnectScheduled) {
+                    reconnectScheduled = true
+                    updateNotification("Мережа відновилась — перепідключення…")
+                    handler.postDelayed({
+                        reconnectScheduled = false
+                        if (networkWasLost && tunnelFd != null) {
+                            networkWasLost = false
+                            closeTunnel()
+                            startTunnel()
+                        }
+                    }, RECONNECT_DELAY_MS)
+                }
+            }
+
+            override fun onLost(network: Network) {
+                if (tunnelFd != null) {
+                    networkWasLost = true
+                    updateNotification("Немає мережі — очікую відновлення")
+                }
+            }
+        }
+        networkCallback = callback
+        runCatching { manager.registerNetworkCallback(request, callback) }
+            .onFailure { updateNotification("Не вдалося відстежувати мережу: ${it.message}") }
     }
 
     private fun stopTunnel() {
@@ -88,6 +137,8 @@ class AutoVpnService : VpnService() {
     }
 
     private fun closeTunnel() {
+        handler.removeCallbacksAndMessages(null)
+        reconnectScheduled = false
         runCatching { bridge?.stop() }
         bridge = null
         tunnelFd?.let { runCatching { ParcelFileDescriptor.adoptFd(it).close() } }
@@ -101,6 +152,11 @@ class AutoVpnService : VpnService() {
 
     override fun onDestroy() {
         closeTunnel()
+        networkCallback?.let { callback ->
+            runCatching { connectivityManager?.unregisterNetworkCallback(callback) }
+        }
+        networkCallback = null
+        connectivityManager = null
         super.onDestroy()
     }
 
@@ -130,5 +186,6 @@ class AutoVpnService : VpnService() {
         const val ACTION_STOP = "com.gresuk.autovpnclient.STOP"
         private const val CHANNEL_ID = "autovpn_tunnel"
         private const val NOTIFICATION_ID = 4201
+        private const val RECONNECT_DELAY_MS = 1_500L
     }
 }
