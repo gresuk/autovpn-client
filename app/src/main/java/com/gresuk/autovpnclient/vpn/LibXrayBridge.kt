@@ -6,7 +6,7 @@ import java.lang.reflect.Proxy
 
 /** Reflection bridge to gomobile-generated libXray API. */
 internal class LibXrayBridge(private val vpnService: VpnService) {
-    private val apiClass by lazy { Class.forName("go.libxray.LibXray") }
+    private val apiClass by lazy { Class.forName("libXray.LibXray") }
     private var controller: Any? = null
 
     fun registerSocketProtection() {
