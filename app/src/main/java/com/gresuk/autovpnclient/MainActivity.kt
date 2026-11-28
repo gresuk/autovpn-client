@@ -20,6 +20,7 @@ import com.gresuk.autovpnclient.profile.ProfileStore
 import com.gresuk.autovpnclient.profile.VlessUriParser
 import com.gresuk.autovpnclient.vpn.AutoVpnService
 import com.gresuk.autovpnclient.vpn.VpnStatusStore
+import com.gresuk.autovpnclient.update.GithubUpdater
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
@@ -58,7 +59,17 @@ class MainActivity : ComponentActivity() {
                     VpnStatusStore.update(this, "STOPPING", "Надсилаю команду зупинки VPN…")
                     launchVpnService(AutoVpnService.ACTION_STOP)
                 },
-                onClear = { ProfileStore.clear(this) }
+                onClear = { ProfileStore.clear(this) },
+                onUpdate = { report ->
+                    lifecycleScope.launch {
+                        report("Перевіряю GitHub Releases…")
+                        try {
+                            report(GithubUpdater.checkAndInstall(this@MainActivity))
+                        } catch (e: Exception) {
+                            report("Помилка оновлення: " + (e.message ?: e.javaClass.simpleName))
+                        }
+                    }
+                }
             )
         }
         if (intent?.action == AutoVpnService.ACTION_RESTART) {
@@ -105,12 +116,14 @@ private fun AutoVpnScreen(
     onScannedLinkConsumed: () -> Unit,
     onSaveAndConnect: (String) -> String,
     onStop: () -> Unit,
-    onClear: () -> Unit
+    onClear: () -> Unit,
+    onUpdate: ((String) -> Unit) -> Unit
 ) {
     var link by remember { mutableStateOf(initialLink) }
     var profileName by remember { mutableStateOf("Профіль не вибрано") }
     var status by remember { mutableStateOf(VpnStatusStore.Snapshot("IDLE", "Очікує підключення", 0L)) }
     var error by remember { mutableStateOf<String?>(null) }
+    var updateMessage by remember { mutableStateOf("Оновлення через GitHub") }
 
     val context = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(scannedLink) {
@@ -175,6 +188,12 @@ private fun AutoVpnScreen(
                 OutlinedButton(onClick = onStop, modifier = Modifier.fillMaxWidth()) {
                     Text("Відключити VPN")
                 }
+                OutlinedButton(onClick = { onUpdate { updateMessage = it } },
+                    modifier = Modifier.fillMaxWidth()) {
+                    Text("Перевірити оновлення")
+                }
+                Text(updateMessage, style = MaterialTheme.typography.bodySmall,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant)
                 TextButton(onClick = {
                     onClear()
                     link = ""
