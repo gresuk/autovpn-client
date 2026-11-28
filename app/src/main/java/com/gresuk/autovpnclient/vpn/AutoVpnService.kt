@@ -8,7 +8,6 @@ import android.net.VpnService
 import android.os.Build
 import android.os.ParcelFileDescriptor
 import androidx.core.app.NotificationCompat
-import com.gresuk.autovpnclient.R
 import com.gresuk.autovpnclient.profile.ProfileParseResult
 import com.gresuk.autovpnclient.profile.ProfileStore
 import com.gresuk.autovpnclient.profile.VlessUriParser
@@ -57,7 +56,7 @@ class AutoVpnService : VpnService() {
                 .setSession("AutoVPN")
                 .setMtu(1500)
                 .addAddress("10.66.0.1", 30)
-                .addAddress("fd66:autovpn::1", 126)
+                .addAddress("fd66:66::1", 126)
                 .addRoute("0.0.0.0", 0)
                 .addRoute("::", 0)
                 .addDnsServer("1.1.1.1")
