@@ -4,6 +4,8 @@ import android.content.Intent
 import android.net.VpnService
 import android.os.Bundle
 import androidx.activity.ComponentActivity
+import com.journeyapps.barcodescanner.ScanContract
+import com.journeyapps.barcodescanner.ScanOptions
 import androidx.activity.compose.setContent
 import androidx.compose.foundation.layout.*
 import androidx.compose.foundation.rememberScrollState
@@ -22,6 +24,10 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
+    private var scannedQr by mutableStateOf<String?>(null)
+    private val qrLauncher = registerForActivityResult(ScanContract()) { result ->
+        if (result.contents != null) scannedQr = result.contents
+    }
     private var pendingAction = AutoVpnService.ACTION_START
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -30,6 +36,13 @@ class MainActivity : ComponentActivity() {
         setContent {
             AutoVpnScreen(
                 initialLink = saved,
+                scannedLink = scannedQr,
+                onScanQr = {
+                    qrLauncher.launch(ScanOptions().setDesiredBarcodeFormats(ScanOptions.QR_CODE)
+                        .setPrompt("Наведи камеру на QR-код VLESS").setBeepEnabled(false)
+                        .setOrientationLocked(false))
+                },
+                onScannedLinkConsumed = { scannedQr = null },
                 onSaveAndConnect = { link ->
                     when (val parsed = VlessUriParser.parse(link)) {
                         is ProfileParseResult.Success -> {
@@ -87,6 +100,9 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun AutoVpnScreen(
     initialLink: String,
+    scannedLink: String?,
+    onScanQr: () -> Unit,
+    onScannedLinkConsumed: () -> Unit,
     onSaveAndConnect: (String) -> String,
     onStop: () -> Unit,
     onClear: () -> Unit
@@ -97,6 +113,13 @@ private fun AutoVpnScreen(
     var error by remember { mutableStateOf<String?>(null) }
 
     val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(scannedLink) {
+        if (!scannedLink.isNullOrBlank()) {
+            link = scannedLink
+            error = null
+            onScannedLinkConsumed()
+        }
+    }
     LaunchedEffect(Unit) {
         while (true) {
             status = VpnStatusStore.read(context)
@@ -130,6 +153,9 @@ private fun AutoVpnScreen(
                     minLines = 3,
                     maxLines = 6
                 )
+                OutlinedButton(onClick = onScanQr, modifier = Modifier.fillMaxWidth()) {
+                    Text("Сканувати QR-код камерою")
+                }
                 Button(
                     onClick = {
                         try {
