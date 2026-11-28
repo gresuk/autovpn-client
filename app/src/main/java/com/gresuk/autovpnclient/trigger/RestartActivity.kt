@@ -1,21 +1,28 @@
 package com.gresuk.autovpnclient.trigger
 
 import android.app.Activity
-import android.app.AlertDialog
+import android.content.Intent
+import android.net.VpnService
+import android.os.Build
 import android.os.Bundle
+import com.gresuk.autovpnclient.MainActivity
+import com.gresuk.autovpnclient.vpn.AutoVpnService
 
-/**
- * Separate launcher entry point. The actual tunnel restart is intentionally
- * disabled until the shared VPN controller and libXray runtime are integrated.
- */
+/** One-tap launcher entry for a guarded restart through the shared VPN service. */
 class RestartActivity : Activity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
-        AlertDialog.Builder(this)
-            .setTitle("Перезапуск VPN")
-            .setMessage("Модуль керування VPN ще розробляється. Кнопка вже додана до меню Android, але поки не перезапускає тунель.")
-            .setPositiveButton("Зрозуміло") { _, _ -> finish() }
-            .setOnCancelListener { finish() }
-            .show()
+        if (VpnService.prepare(this) != null) {
+            startActivity(Intent(this, MainActivity::class.java).setAction(AutoVpnService.ACTION_RESTART))
+            finish()
+            return
+        }
+        restartTunnel()
+    }
+
+    private fun restartTunnel() {
+        val intent = Intent(this, AutoVpnService::class.java).setAction(AutoVpnService.ACTION_RESTART)
+        if (Build.VERSION.SDK_INT >= 26) startForegroundService(intent) else startService(intent)
+        finish()
     }
 }
