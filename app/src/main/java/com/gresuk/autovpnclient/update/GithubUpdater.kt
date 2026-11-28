@@ -15,7 +15,7 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 object GithubUpdater {
-    private const val RELEASE_API = "https://api.github.com/repos/gresuk/autovpn-client/releases/latest"
+    private const val RELEASE_API = "https://api.github.com/repos/gresuk/autovpn-client/releases/tags/nightly"
 
     suspend fun checkAndInstall(context: Context): String = withContext(Dispatchers.IO) {
         val release = try {
