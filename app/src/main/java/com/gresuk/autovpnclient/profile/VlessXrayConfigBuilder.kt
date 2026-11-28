@@ -27,8 +27,8 @@ object VlessXrayConfigBuilder {
             .put("streamSettings", stream)
         val tun = JSONObject().put("tag", "tun-in").put("protocol", "tun")
             .put("settings", JSONObject().put("name", "autovpn").put("MTU", 1500)
-                .put("stack", "system").put("address", JSONArray().put("10.66.0.1/30"))
-                .put("routeAddress", JSONArray().put("0.0.0.0/0")))
+                .put("stack", "system").put("address", JSONArray().put("10.66.0.1/30").put("fd66:66::1/126"))
+                .put("routeAddress", JSONArray().put("0.0.0.0/0").put("::/0")))
         val direct = JSONObject().put("tag", "direct").put("protocol", "freedom")
         val block = JSONObject().put("tag", "block").put("protocol", "blackhole")
 
