@@ -50,7 +50,7 @@ jobs:
           tag_name: nightly
           name: AutoVPN Client nightly
           prerelease: false
-          make_latest: true
+          make_latest: false
           files: app/build/outputs/apk/debug/*.apk
           fail_on_unmatched_files: true
 
