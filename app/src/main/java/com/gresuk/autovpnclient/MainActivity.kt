@@ -12,10 +12,14 @@ import androidx.compose.material3.*
 import androidx.compose.runtime.*
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.unit.dp
+import androidx.lifecycle.lifecycleScope
 import com.gresuk.autovpnclient.profile.ProfileParseResult
 import com.gresuk.autovpnclient.profile.ProfileStore
 import com.gresuk.autovpnclient.profile.VlessUriParser
 import com.gresuk.autovpnclient.vpn.AutoVpnService
+import com.gresuk.autovpnclient.vpn.VpnStatusStore
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private var pendingAction = AutoVpnService.ACTION_START
@@ -30,13 +34,17 @@ class MainActivity : ComponentActivity() {
                     when (val parsed = VlessUriParser.parse(link)) {
                         is ProfileParseResult.Success -> {
                             ProfileStore.save(this, link.trim())
+                            VpnStatusStore.update(this, "REQUEST_PERMISSION", "Запитую дозвіл Android на VPN…")
                             requestVpnPermission(AutoVpnService.ACTION_START)
                             parsed.profile.name
                         }
                         is ProfileParseResult.Error -> throw IllegalArgumentException(parsed.reason)
                     }
                 },
-                onStop = { launchVpnService(AutoVpnService.ACTION_STOP) },
+                onStop = {
+                    VpnStatusStore.update(this, "STOPPING", "Надсилаю команду зупинки VPN…")
+                    launchVpnService(AutoVpnService.ACTION_STOP)
+                },
                 onClear = { ProfileStore.clear(this) }
             )
         }
@@ -59,8 +67,12 @@ class MainActivity : ComponentActivity() {
     @Deprecated("Deprecated in Android, retained for compatibility with API 26")
     override fun onActivityResult(requestCode: Int, resultCode: Int, data: Intent?) {
         super.onActivityResult(requestCode, resultCode, data)
-        if (requestCode == REQUEST_VPN && resultCode == RESULT_OK) {
-            launchVpnService(pendingAction)
+        if (requestCode == REQUEST_VPN) {
+            if (resultCode == RESULT_OK) {
+                launchVpnService(pendingAction)
+            } else {
+                VpnStatusStore.update(this, "ERROR", "Дозвіл Android на створення VPN не надано.")
+            }
         }
     }
 
@@ -81,8 +93,16 @@ private fun AutoVpnScreen(
 ) {
     var link by remember { mutableStateOf(initialLink) }
     var profileName by remember { mutableStateOf("Профіль не вибрано") }
-    var status by remember { mutableStateOf("Очікує підключення") }
+    var status by remember { mutableStateOf(VpnStatusStore.Snapshot("IDLE", "Очікує підключення", 0L)) }
     var error by remember { mutableStateOf<String?>(null) }
+
+    val context = androidx.compose.ui.platform.LocalContext.current
+    LaunchedEffect(Unit) {
+        while (true) {
+            status = VpnStatusStore.read(context)
+            delay(700)
+        }
+    }
 
     MaterialTheme(colorScheme = darkColorScheme()) {
         Scaffold { padding ->
@@ -92,7 +112,15 @@ private fun AutoVpnScreen(
                 verticalArrangement = Arrangement.spacedBy(14.dp)
             ) {
                 Text("AutoVPN Client", style = MaterialTheme.typography.headlineMedium)
-                Text(status, color = MaterialTheme.colorScheme.secondary)
+                ElevatedCard(Modifier.fillMaxWidth()) {
+                    Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                        Text(stageTitle(status.stage), style = MaterialTheme.typography.titleMedium)
+                        Text(status.detail, color = if (status.stage == "ERROR" || status.stage == "TRAFFIC_ERROR")
+                            MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurfaceVariant)
+                        Text("Етап: ${status.stage}", style = MaterialTheme.typography.labelSmall,
+                            color = MaterialTheme.colorScheme.outline)
+                    }
+                }
                 Text(profileName, style = MaterialTheme.typography.titleMedium)
                 OutlinedTextField(
                     value = link,
@@ -106,13 +134,15 @@ private fun AutoVpnScreen(
                     onClick = {
                         try {
                             profileName = onSaveAndConnect(link)
-                            status = "Запускаю VPN…"
                             error = null
                         } catch (e: Exception) {
                             error = e.message ?: "Не вдалося зберегти профіль"
                         }
                     },
-                    enabled = link.isNotBlank(),
+                    enabled = link.isNotBlank() && status.stage !in setOf(
+                        "CHECK_NETWORK", "LOAD_PROFILE", "CREATE_TUN", "INIT_XRAY",
+                        "VALIDATE_CONFIG", "START_XRAY", "WAIT_XRAY", "CHECK_TRAFFIC"
+                    ),
                     modifier = Modifier.fillMaxWidth()
                 ) { Text("Зберегти та підключити") }
 
@@ -123,16 +153,38 @@ private fun AutoVpnScreen(
                     onClear()
                     link = ""
                     profileName = "Профіль не вибрано"
-                    status = "Профіль видалено"
+                    VpnStatusStore.update(context, "IDLE", "Збережений профіль видалено")
                 }) { Text("Видалити збережений профіль") }
 
                 error?.let { Text(it, color = MaterialTheme.colorScheme.error) }
                 HorizontalDivider()
                 Text(
-                    "Профіль зберігається зашифрованим у Android Keystore. " +
-                        "Підтримка першого етапу: VLESS + TCP + REALITY + Vision."
+                    "Діагностика: перевіряється інтернет, профіль, створення TUN, " +
+                        "конфігурація Xray, стан ядра та реальний HTTPS-трафік через VPN. " +
+                        "Підтримується VLESS + TCP + REALITY + Vision."
                 )
             }
         }
     }
+}
+
+private fun stageTitle(stage: String): String = when (stage) {
+    "IDLE" -> "VPN вимкнено"
+    "REQUEST_PERMISSION" -> "Очікую дозвіл Android"
+    "CHECK_NETWORK" -> "Перевірка мережі"
+    "LOAD_PROFILE" -> "Завантаження профілю"
+    "CREATE_TUN" -> "Створення VPN-тунелю"
+    "INIT_XRAY" -> "Ініціалізація libXray"
+    "VALIDATE_CONFIG" -> "Перевірка конфігурації"
+    "START_XRAY" -> "Запуск Xray Core"
+    "WAIT_XRAY" -> "Очікування Xray"
+    "CHECK_TRAFFIC" -> "Перевірка трафіку"
+    "CONNECTED" -> "VPN ПІДКЛЮЧЕНО"
+    "TRAFFIC_ERROR" -> "Xray запущено, але немає трафіку"
+    "NETWORK_LOST" -> "Втрачено мережу"
+    "RECONNECTING" -> "Перепідключення"
+    "STOPPING" -> "Зупинка VPN"
+    "ERROR" -> "ПОМИЛКА ПІДКЛЮЧЕННЯ"
+    "MONITOR_WARNING" -> "Попередження моніторингу"
+    else -> "Стан VPN"
 }
