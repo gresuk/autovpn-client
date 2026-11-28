@@ -4,7 +4,7 @@ import org.junit.Assert.*
 import org.junit.Test
 
 class VlessUriParserTest {
-    private val sample = "vless://850c221e-0a75-4cf1-8b69-129fdc5ba003@tunnelchik.duckdns.org:443?encryption=none&flow=xtls-rprx-vision&fp=chrome&pbk=PUBLIC_KEY&security=reality&sid=76855d328dce&sni=rozetkapay.com&spx=%2F13133e1869c8307&support-x25519mlkem768=true&type=tcp#Vodafone-nm9se23h"
+    private val sample = "vless://11111111-1111-4111-8111-111111111111@tunnelchik.duckdns.org:443?encryption=none&flow=xtls-rprx-vision&fp=chrome&pbk=PUBLIC_KEY&security=reality&sid=76855d328dce&sni=rozetkapay.com&spx=%2F13133e1869c8307&support-x25519mlkem768=true&type=tcp#Vodafone-nm9se23h"
 
     @Test fun parsesRealityVisionProfile() {
         val result = VlessUriParser.parse(sample)
