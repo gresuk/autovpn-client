@@ -27,12 +27,12 @@ class AutoVpnService : VpnService() {
         when (intent?.action) {
             ACTION_STOP -> stopTunnel()
             ACTION_RESTART -> {
-                stopTunnel()
+                closeTunnel()
                 startTunnel()
             }
             else -> if (tunnelFd == null) startTunnel()
         }
-        return START_STICKY
+        return START_NOT_STICKY
     }
 
     private fun startTunnel() {
@@ -70,7 +70,7 @@ class AutoVpnService : VpnService() {
             runtime.registerSocketProtection()
             val config = VlessXrayConfigBuilder.build(profile, fd)
             runtime.run(config)
-            updateNotification("Підключено до ${profile.name}")
+            updateNotification("VPN запущено: ${profile.name}")
         } catch (error: Throwable) {
             bridge?.stop()
             bridge = null
@@ -82,12 +82,16 @@ class AutoVpnService : VpnService() {
     }
 
     private fun stopTunnel() {
-        bridge?.stop()
+        closeTunnel()
+        stopForeground(STOP_FOREGROUND_REMOVE)
+        stopSelf()
+    }
+
+    private fun closeTunnel() {
+        runCatching { bridge?.stop() }
         bridge = null
         tunnelFd?.let { runCatching { ParcelFileDescriptor.adoptFd(it).close() } }
         tunnelFd = null
-        stopForeground(STOP_FOREGROUND_REMOVE)
-        stopSelf()
     }
 
     override fun onRevoke() {
@@ -96,10 +100,7 @@ class AutoVpnService : VpnService() {
     }
 
     override fun onDestroy() {
-        bridge?.stop()
-        bridge = null
-        tunnelFd?.let { runCatching { ParcelFileDescriptor.adoptFd(it).close() } }
-        tunnelFd = null
+        closeTunnel()
         super.onDestroy()
     }
 
