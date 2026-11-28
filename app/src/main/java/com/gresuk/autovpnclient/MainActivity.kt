@@ -36,7 +36,7 @@ class MainActivity : ComponentActivity() {
                         is ProfileParseResult.Error -> throw IllegalArgumentException(parsed.reason)
                     }
                 },
-                onStop = { stopService(Intent(this, AutoVpnService::class.java)) },
+                onStop = { launchVpnService(AutoVpnService.ACTION_STOP) },
                 onClear = { ProfileStore.clear(this) }
             )
         }
