@@ -18,7 +18,11 @@ object GithubUpdater {
     private const val RELEASE_API = "https://api.github.com/repos/gresuk/autovpn-client/releases/latest"
 
     suspend fun checkAndInstall(context: Context): String = withContext(Dispatchers.IO) {
-        val release = getJson(RELEASE_API)
+        val release = try {
+            getJson(RELEASE_API)
+        } catch (e: ReleaseNotFoundException) {
+            return@withContext "Оновлень поки немає: GitHub Release ще не опубліковано."
+        }
         val tag = release.optString("tag_name")
         if (tag.isBlank()) return@withContext "GitHub не повернув номер версії."
         if (tag.removePrefix("v") == BuildConfig.VERSION_NAME) {
@@ -54,6 +58,8 @@ object GithubUpdater {
         }
     }
 
+    private class ReleaseNotFoundException : Exception()
+
     private fun getJson(address: String): JSONObject {
         val connection = URL(address).openConnection() as HttpURLConnection
         connection.connectTimeout = 12000
@@ -61,6 +67,7 @@ object GithubUpdater {
         connection.setRequestProperty("Accept", "application/vnd.github+json")
         connection.setRequestProperty("User-Agent", "AutoVPN-Android")
         try {
+            if (connection.responseCode == 404) throw ReleaseNotFoundException()
             if (connection.responseCode !in 200..299) error("GitHub API HTTP ${connection.responseCode}")
             return JSONObject(connection.inputStream.bufferedReader().use { it.readText() })
         } finally { connection.disconnect() }
