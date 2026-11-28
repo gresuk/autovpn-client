@@ -1,87 +1,78 @@
 # AutoVPN Client
 
-Lightweight Android VPN client for head units, using Xray-core through the official [XTLS/libXray](https://github.com/XTLS/libXray) Android binding.
+Native Android VPN client for head units, using the official [XTLS/libXray](https://github.com/XTLS/libXray) Android runtime.
 
-> **Status: early development.** The Android project and VLESS parser/config generator are in place. The native Xray runtime, Android TUN service and actual reconnection logic are not integrated yet. CI builds are in progress; no APK release is published.
+> **Status: experimental 0.2.0.** The app now contains a VLESS REALITY profile parser, Xray config generation, Android `VpnService` plumbing, encrypted profile storage and a one-tap restart entry. Runtime behavior still needs device testing on DUDU4; this is not yet a production release.
 
-## Current implementation
+## Implemented
 
-- Android application scaffold (Kotlin, Jetpack Compose, minSdk 26 / Android 8.0).
-- VLESS URI parser for UUID, host, port, encryption, flow, TCP transport and REALITY fields.
-- Percent-decoding for `sni`, `spx`, fragment and other query values; literal plus signs are preserved.
-- Unknown query parameters are retained instead of silently discarded.
-- Minimal Xray JSON generator for **VLESS + TCP + REALITY + XTLS Vision**.
-- Unit tests for parsing and generated outbound configuration.
-- Separate launcher icon/entry named **Перезапуск VPN**. It is currently an explicit placeholder; it does not yet restart a live tunnel.
+- Kotlin + Jetpack Compose Android app (Android 8.0+, API 26).
+- Official libXray Android AAR pinned to `v26.11.9`, downloaded by CI from the upstream release.
+- VLESS URI parsing: UUID, host, port, encryption, flow, TCP, REALITY, fingerprint, public key, short ID, SNI and SpiderX.
+- Unknown query parameters are retained by the parser.
+- Xray JSON generation for VLESS + TCP + REALITY + XTLS Vision.
+- Android `VpnService` creates a TUN interface and passes its file descriptor through the libXray config environment.
+- libXray bridge uses the versioned Invoke API and registers Android socket protection callbacks.
+- Saved VLESS share links are encrypted with AES-GCM using an Android Keystore key.
+- Separate launcher entry **Перезапуск VPN** requests a guarded restart through the same VPN service.
+- Unit tests cover VLESS parsing and the generated TUN/VLESS configuration.
+- GitHub Actions downloads the pinned upstream AAR, builds the APK and runs unit tests.
 
-## Target connection format
+## First supported profile
 
-The first acceptance target is VLESS + TCP + REALITY + Vision, including `encryption`, `flow`, `fp`, `pbk`, `sid`, `sni`, `spx`, and optional extension parameters such as `support-x25519mlkem768`.
+The initial connection target is:
 
-The sample URI from development discussion is **not stored in this repository**. Never commit real UUIDs, subscription URLs or private keys.
+- VLESS
+- TCP transport
+- REALITY security
+- `xtls-rprx-vision` flow
+- Chrome fingerprint (if omitted)
+- `pbk`, `sid`, `sni`, optional `spx`
 
-## Planned protocol support
-
-| Protocol | Planned scope |
-|---|---|
-| VLESS | REALITY, TLS, Vision; TCP first |
-| VMess | Common transports and TLS |
-| Trojan | TLS |
-| Shadowsocks | SIP002 links / common methods |
-| SOCKS | Optional profile support |
-
-The parser and config generator will be extended protocol-by-protocol with tests. Unsupported options must be reported, not silently ignored.
+The app currently rejects unsupported transports and flows rather than silently trying to run them.
 
 ## Restart shortcut
 
-A second launcher entry named **Перезапуск VPN** is included so it can be placed directly on a head-unit home screen without opening the main app.
+The launcher entry **Перезапуск VPN** is designed for head units where widgets are unavailable.
 
-Target behavior:
-1. Inspect the actual VPN/core state.
-2. Leave a healthy tunnel untouched.
-3. Restart only a failed or unresponsive tunnel.
-4. Use bounded retries/backoff and record diagnostics.
-5. Report the result without opening the full interface.
+- If Android VPN permission has not been granted, the main app opens to request it.
+- Otherwise it sends a restart action to the VPN service.
+- The service stops its current managed Xray instance and starts it again from the encrypted saved profile.
 
-**Current limitation:** the launcher entry is a placeholder until the shared VPN controller and libXray runtime are wired in.
+This first implementation is a direct restart action. It does not yet perform a traffic-level health check or decide whether an existing tunnel is healthy.
 
-## Architecture
+## Security
 
-- `profile/`: share-link parsing and Xray JSON generation.
-- `vpn/`: planned Android `VpnService`, TUN lifecycle and core controller.
-- `watchdog/`: planned health checks, wake/network recovery and retry policy.
-- `trigger/`: separate launcher entry for quick restart.
-- `docs/ARCHITECTURE.md`: detailed design and milestones.
+- Profile share links are stored encrypted using AES-GCM and Android Keystore.
+- Real UUIDs, subscription links and keys must never be committed to Git.
+- Logs and notifications should not expose the UUID or public/private profile material.
+- The app is not affiliated with XTLS, Xray or HAPP.
 
 ## Build
 
-Requirements: JDK 17, Android SDK 35, Gradle 8.13.
+Requirements: JDK 17, Android SDK Platform 36, Gradle 8.13.
 
 ```bash
 gradle :app:assembleDebug
 gradle :app:testDebugUnitTest
 ```
 
-GitHub Actions runs the same debug build and unit tests on pushes and pull requests. The workflow artifact is a development APK, not a signed production release.
+The CI workflow downloads the upstream artifact:
 
-## Xray engine
+- libXray release: [v26.11.9](https://github.com/XTLS/libXray/releases/tag/v26.11.9)
+- Android archive: `libxray-android.zip`
+- AAR extracted into `app/libs/libXray.aar` during CI (not committed to this repository).
 
-The planned engine integration is the official [XTLS/libXray](https://github.com/XTLS/libXray), which wraps Xray-core and provides an Android gomobile build. Its API is versioned and can change; we will pin a specific release and adapt it behind our own Kotlin interface. See the upstream [API and Android build notes](https://github.com/XTLS/libXray).
+## Current limitations / next milestones
 
-## Roadmap
+1. Validate the gomobile API bridge against the pinned AAR on a real Android device.
+2. Confirm the Xray TUN inbound and IPv4/IPv6 routing behavior on Android.
+3. Test a real VLESS REALITY Vision profile and verify traffic through the tunnel.
+4. Add connection state reporting and a bounded connectivity probe.
+5. Add watchdog recovery after deep sleep, Wi-Fi/mobile changes and core failure.
+6. Add subscription import, then VMess, Trojan and Shadowsocks.
+7. Test long-running operation and wake recovery on the target DUDU4 head unit.
 
-1. [x] Android Gradle project scaffold.
-2. [x] VLESS URI parser and unit tests.
-3. [x] VLESS REALITY TCP Vision Xray JSON generator and tests.
-4. [x] Separate launcher entry for **Перезапуск VPN** (placeholder).
-5. [ ] Pin libXray and integrate its Android AAR.
-6. [ ] Implement Android `VpnService` and TUN file descriptor handling.
-7. [ ] Connect / disconnect and VPN permission flow.
-8. [ ] Make the quick-restart entry invoke the shared controller.
-9. [ ] Add traffic-through-tunnel health checks and watchdog recovery.
-10. [ ] Add subscriptions, then VMess / Trojan / Shadowsocks.
-11. [ ] Test deep sleep, wake and long-running operation on DUDU4.
+## License
 
-## Licensing
-
-This project is not affiliated with or endorsed by XTLS, Xray or HAPP. Review upstream licenses and notices before distributing builds that include libXray/Xray-core.
+The project license has not yet been selected. Review the upstream libXray/Xray-core licenses and notices before distributing builds that bundle the engine.
