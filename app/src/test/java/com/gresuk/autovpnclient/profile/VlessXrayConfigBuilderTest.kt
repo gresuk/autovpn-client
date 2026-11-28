@@ -21,7 +21,7 @@ class VlessXrayConfigBuilderTest {
         val stream = outbound.getJSONObject("streamSettings")
         assertEquals("reality", stream.getString("security"))
         assertEquals("key", stream.getJSONObject("realitySettings").getString("publicKey"))
-        assertEquals(42, root.getJSONObject("env").getJSONObject("xray").getJSONObject("tun").getInt("fd"))
+        assertEquals("tun.fd=42", root.getJSONObject("env").getString("xray"))
         assertEquals("tun", root.getJSONArray("inbounds").getJSONObject(0).getString("protocol"))
         assertEquals(1500, root.getJSONArray("inbounds").getJSONObject(0).getJSONObject("settings").getInt("mtu"))
         assertEquals(2, root.getJSONArray("inbounds").getJSONObject(0).getJSONObject("settings").getJSONArray("gateway").length())
