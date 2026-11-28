@@ -2,7 +2,7 @@
 
 Native Android VPN client for head units, using the official [XTLS/libXray](https://github.com/XTLS/libXray) Android runtime.
 
-> **Status: experimental 0.2.0.** The app now contains a VLESS REALITY profile parser, Xray config generation, Android `VpnService` plumbing, encrypted profile storage and a one-tap restart entry. Runtime behavior still needs device testing on DUDU4; this is not yet a production release.
+> **Status: experimental 0.3.0.** The app now includes network-loss/recovery handling and an Android emulator UI smoke test. It still requires real-device testing; a successful build does not prove that a VLESS tunnel connects or routes traffic correctly.
 
 ## Implemented
 
@@ -15,8 +15,9 @@ Native Android VPN client for head units, using the official [XTLS/libXray](http
 - libXray bridge uses the versioned Invoke API and registers Android socket protection callbacks.
 - Saved VLESS share links are encrypted with AES-GCM using an Android Keystore key.
 - Separate launcher entry **Перезапуск VPN** requests a guarded restart through the same VPN service.
+- Service uses `START_STICKY` and monitors default network availability; after a network is lost and restored it schedules a tunnel restart.
 - Unit tests cover VLESS parsing and the generated TUN/VLESS configuration.
-- GitHub Actions downloads the pinned upstream AAR, builds the APK and runs unit tests.
+- GitHub Actions downloads the pinned upstream AAR, builds the APK, runs unit tests and Android lint, and runs a basic UI smoke test on an Android emulator.
 
 ## First supported profile
 
@@ -31,15 +32,16 @@ The initial connection target is:
 
 The app currently rejects unsupported transports and flows rather than silently trying to run them.
 
-## Restart shortcut
+## Restart and recovery
 
 The launcher entry **Перезапуск VPN** is designed for head units where widgets are unavailable.
 
 - If Android VPN permission has not been granted, the main app opens to request it.
 - Otherwise it sends a restart action to the VPN service.
 - The service stops its current managed Xray instance and starts it again from the encrypted saved profile.
+- Network callback recovery restarts the tunnel after the default network is lost and becomes available again.
 
-This first implementation is a direct restart action. It does not yet perform a traffic-level health check or decide whether an existing tunnel is healthy.
+This is not yet a traffic-level health check. It does not currently detect every possible Xray core hang or prove internet reachability through the tunnel.
 
 ## Security
 
@@ -55,6 +57,7 @@ Requirements: JDK 17, Android SDK Platform 36, Gradle 8.13.
 ```bash
 gradle :app:assembleDebug
 gradle :app:testDebugUnitTest
+gradle :app:lintDebug
 ```
 
 The CI workflow downloads the upstream artifact:
@@ -69,9 +72,9 @@ The CI workflow downloads the upstream artifact:
 2. Confirm the Xray TUN inbound and IPv4/IPv6 routing behavior on Android.
 3. Test a real VLESS REALITY Vision profile and verify traffic through the tunnel.
 4. Add connection state reporting and a bounded connectivity probe.
-5. Add watchdog recovery after deep sleep, Wi-Fi/mobile changes and core failure.
-6. Add subscription import, then VMess, Trojan and Shadowsocks.
-7. Test long-running operation and wake recovery on the target DUDU4 head unit.
+5. Add watchdog recovery after deep sleep and Xray core failure.
+6. Test long-running operation and wake recovery on the target DUDU4 head unit.
+7. Add subscription import, then VMess, Trojan and Shadowsocks.
 
 ## License
 
