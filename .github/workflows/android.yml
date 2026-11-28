@@ -35,7 +35,8 @@ jobs:
           unzip -p app/libs/libXray.aar classes.jar > /tmp/libxray-classes.jar
           echo '--- libXray generated Java API ---'
           jar tf /tmp/libxray-classes.jar | grep -E '(^|/)(LibXray|DialerController|ProcessFinder)' | head -80
-          javap -classpath /tmp/libxray-classes.jar go.libxray.LibXray
+          javap -classpath /tmp/libxray-classes.jar libXray.LibXray
+          javap -classpath /tmp/libxray-classes.jar libXray.DialerController
 
       - uses: gradle/actions/setup-gradle@v4
         with:
