@@ -135,22 +135,32 @@ class AutoVpnService : VpnService() {
 
     /** Returns null only when an HTTPS request completed through the active VPN route. */
     private fun checkTunnelTraffic(): String? {
-        var connection: HttpURLConnection? = null
-        return try {
-            connection = (URL(TRAFFIC_TEST_URL).openConnection() as HttpURLConnection).apply {
-                connectTimeout = 8_000
-                readTimeout = 8_000
-                requestMethod = "GET"
-                instanceFollowRedirects = false
-                useCaches = false
+        val testUrls = listOf(
+            "https://cp.cloudflare.com/generate_204",
+            "https://www.cloudflare.com/cdn-cgi/trace",
+            "https://www.gstatic.com/generate_204"
+        )
+        val errors = mutableListOf<String>()
+        for (address in testUrls) {
+            var connection: HttpURLConnection? = null
+            try {
+                connection = (URL(address).openConnection() as HttpURLConnection).apply {
+                    connectTimeout = 7_000
+                    readTimeout = 7_000
+                    requestMethod = "GET"
+                    instanceFollowRedirects = false
+                    useCaches = false
+                }
+                val code = connection.responseCode
+                if (code == 204 || code in 200..299) return null
+                errors += "${URL(address).host}: HTTP $code"
+            } catch (error: Throwable) {
+                errors += "${URL(address).host}: ${error.message ?: error.javaClass.simpleName}"
+            } finally {
+                connection?.disconnect()
             }
-            val code = connection.responseCode
-            if (code == 204 || code in 200..299) null else "сервер перевірки повернув HTTP $code"
-        } catch (error: Throwable) {
-            error.message ?: "HTTPS-запит завершився помилкою"
-        } finally {
-            connection?.disconnect()
         }
+        return errors.joinToString("; ")
     }
 
     private fun registerNetworkMonitoring() {
@@ -262,6 +272,5 @@ class AutoVpnService : VpnService() {
         const val ACTION_STOP = "com.gresuk.autovpnclient.STOP"
         private const val CHANNEL_ID = "autovpn_tunnel"
         private const val NOTIFICATION_ID = 4201
-        private const val TRAFFIC_TEST_URL = "https://www.gstatic.com/generate_204"
     }
 }
