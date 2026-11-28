@@ -11,7 +11,7 @@ class VlessXrayConfigBuilderTest {
                 "?encryption=none&flow=xtls-rprx-vision&security=reality&pbk=key&sid=abcd&sni=example.org&fp=chrome&type=tcp"
         ) as ProfileParseResult.Success
 
-        val root = JSONObject(VlessXrayConfigBuilder.build(parsed.profile))
+        val root = JSONObject(VlessXrayConfigBuilder.build(parsed.profile, 42))
         val outbound = root.getJSONArray("outbounds").getJSONObject(0)
         assertEquals("vless", outbound.getString("protocol"))
         val user = outbound.getJSONObject("settings")
@@ -21,5 +21,7 @@ class VlessXrayConfigBuilderTest {
         val stream = outbound.getJSONObject("streamSettings")
         assertEquals("reality", stream.getString("security"))
         assertEquals("key", stream.getJSONObject("realitySettings").getString("publicKey"))
+        assertEquals(42, root.getJSONObject("env").getJSONObject("xray").getJSONObject("tun").getInt("fd"))
+        assertEquals("tun", root.getJSONArray("inbounds").getJSONObject(0).getString("protocol"))
     }
 }
