@@ -31,6 +31,16 @@ object VlessXrayConfigBuilder {
         val direct = JSONObject().put("tag", "direct").put("protocol", "freedom")
         val block = JSONObject().put("tag", "block").put("protocol", "blackhole")
 
+        // DNS requests from Android must leave through the protected physical network.
+        // Sending them into the proxy without an explicit DNS outbound can cause a DNS loop.
+        val dnsDirect = JSONObject().put("type", "field")
+            .put("inboundTag", JSONArray().put("tun-in"))
+            .put("network", "udp").put("port", "53")
+            .put("outboundTag", "direct")
+        val proxyTraffic = JSONObject().put("type", "field")
+            .put("inboundTag", JSONArray().put("tun-in"))
+            .put("outboundTag", "proxy")
+
         // Xray's Config.Env.Xray is a string, not a nested JSON object.
         // The env string is parsed by Xray's platform environment flags.
         return JSONObject()
@@ -39,8 +49,7 @@ object VlessXrayConfigBuilder {
             .put("inbounds", JSONArray().put(tun))
             .put("outbounds", JSONArray().put(proxy).put(direct).put(block))
             .put("routing", JSONObject().put("domainStrategy", "AsIs")
-                .put("rules", JSONArray().put(JSONObject().put("type", "field")
-                    .put("inboundTag", JSONArray().put("tun-in")).put("outboundTag", "proxy"))))
+                .put("rules", JSONArray().put(dnsDirect).put(proxyTraffic)))
             .toString(2)
     }
 }
