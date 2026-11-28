@@ -31,9 +31,11 @@ object VlessXrayConfigBuilder {
         val direct = JSONObject().put("tag", "direct").put("protocol", "freedom")
         val block = JSONObject().put("tag", "block").put("protocol", "blackhole")
 
+        // Xray's Config.Env.Xray is a string, not a nested JSON object.
+        // The env string is parsed by Xray's platform environment flags.
         return JSONObject()
             .put("log", JSONObject().put("loglevel", "warning"))
-            .put("env", JSONObject().put("xray", JSONObject().put("tun", JSONObject().put("fd", tunFd))))
+            .put("env", JSONObject().put("xray", "tun.fd=$tunFd"))
             .put("inbounds", JSONArray().put(tun))
             .put("outbounds", JSONArray().put(proxy).put(direct).put(block))
             .put("routing", JSONObject().put("domainStrategy", "AsIs")
